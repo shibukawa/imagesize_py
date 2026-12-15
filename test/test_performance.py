@@ -40,10 +40,10 @@ def _tiff_header_metadata():
     return b'II*\x00' + struct.pack('<L', 8) + struct.pack('<H', 3) + entries + b'\x00' * 64
 
 
-def _heif_with_property_order(rotation_first):
-    ftyp = _box(b'ftyp', b'avif\x00\x00\x00\x00avif')
+def _heif_with_property_order(rotation_first, angle=1, brand=b'avif'):
+    ftyp = _box(b'ftyp', brand + bytes(4) + brand)
     ispe = _full_box(b'ispe', 0, struct.pack('>LL', 630, 420))
-    irot = _full_box(b'irot', 0, b'\x01')
+    irot = _box(b'irot', bytes([angle]))
     properties = irot + ispe if rotation_first else ispe + irot
     ipco = _box(b'ipco', properties)
     ipma = _full_box(b'ipma', 0, struct.pack('>LHBBB', 1, 1, 2, 1, 2))
@@ -138,6 +138,23 @@ class PerformanceRegressionTest(unittest.TestCase):
         for rotation_first in (True, False):
             with self.subTest(rotation_first=rotation_first):
                 self.assertEqual(imagesize.get(io.BytesIO(_heif_with_property_order(rotation_first))), (420, 630))
+
+    def test_heif_rotation_matches_exif_orientation(self):
+        angles = (
+            (0, 1, (630, 420)),
+            (1, 8, (420, 630)),
+            (2, 3, (630, 420)),
+            (3, 6, (420, 630)),
+        )
+        for brand in (b'heic', b'avif'):
+            for angle, orientation, size in angles:
+                with self.subTest(brand=brand, angle=angle):
+                    source = _heif_with_property_order(False, angle=angle, brand=brand)
+                    self.assertEqual(imagesize.get(io.BytesIO(source)), size)
+                    self.assertEqual(imagesize.get(io.BytesIO(source), exif_rotation=False), (630, 420))
+                    info = imagesize.get_info(io.BytesIO(source))
+                    self.assertEqual((info.width, info.height), size)
+                    self.assertEqual(info.rotation, orientation)
 
     def test_heif_exif_declaration_order_is_independent(self):
         for metadata_first in (True, False):

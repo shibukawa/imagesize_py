@@ -45,9 +45,9 @@ _HEIF_BRANDS = {
 
 _HEIF_IROT_TO_EXIF = {
     0: 1,
-    1: 6,
+    1: 8,
     2: 3,
-    3: 8,
+    3: 6,
 }
 
 _JPEG_NO_SOF_MARKERS = {0xc4, 0xc8, 0xcc}
@@ -560,8 +560,8 @@ def _parse_iprp(fhandle, box, properties, associations):
                     prefix = _read_box_prefix(fhandle, prop, 12)
                     value = struct.unpack('>LL', prefix[4:12])
                 elif prop.box_type == b'irot':
-                    prefix = _read_box_prefix(fhandle, prop, 5)
-                    value = _HEIF_IROT_TO_EXIF.get(prefix[4] & 0x03, -1)
+                    rotation = _read_box_prefix(fhandle, prop, 1)[0]
+                    value = _HEIF_IROT_TO_EXIF[rotation & 0x03]
                 properties.append((prop.box_type, value))
         elif child.box_type == b'ipma':
             _parse_ipma(fhandle, child, associations)
