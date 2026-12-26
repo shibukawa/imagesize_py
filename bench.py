@@ -91,7 +91,7 @@ def _large_avif():
     ftyp = _box(b"ftyp", b"avif\x00\x00\x00\x00avif")
     pitm = _full_box(b"pitm", 0, struct.pack(">H", 1))
     ispe = _full_box(b"ispe", 0, struct.pack(">LL", 630, 420))
-    irot = _full_box(b"irot", 0, b"\x01")
+    irot = _box(b"irot", b"\x01")
     ipco = _box(b"ipco", ispe + irot)
     ipma = _full_box(b"ipma", 0, struct.pack(">LHBBB", 1, 1, 2, 1, 2))
     meta = _full_box(b"meta", 0, pitm + _box(b"iprp", ipco + ipma))
