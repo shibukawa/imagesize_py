@@ -163,3 +163,7 @@ Thank you for feedback:
 * stephenfin (https://github.com/stephenfin)
 * gaoflow (https://github.com/gaoflow)
 * jdillard (https://github.com/jdillard)
+* miikebar (https://github.com/miikebar)
+* JohnAdib (https://github.com/JohnAdib)
+* jayhemnani9910 (https://github.com/jayhemnani9910)
+* pabszero (https://github.com/pabszero)
