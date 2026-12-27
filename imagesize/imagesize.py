@@ -8,7 +8,7 @@ from typing import BinaryIO, NamedTuple, Protocol, Tuple, Union, runtime_checkab
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from xml.etree import ElementTree
+from xml.parsers import expat
 
 _UNIT_KM = -3
 _UNIT_100M = -2
@@ -49,6 +49,10 @@ _HEIF_IROT_TO_EXIF = {
     2: 3,
     3: 6,
 }
+
+_UTF8_BOM = b'\xef\xbb\xbf'
+_SVG_CHUNK_SIZE = 1024
+_NON_ASCII_TO_UNDERSCORE = bytes(range(0x80)) + b'_' * 0x80
 
 _JPEG_NO_SOF_MARKERS = {0xc4, 0xc8, 0xcc}
 _HTTP_INITIAL_RANGE_SIZE = 8 * 1024
@@ -747,7 +751,8 @@ def _detect_image_format(head):
         return 'iso'
     if len(head) >= 8 and head[:4] in (b'MM\x00*', b'II*\x00', b'II+\x00'):
         return 'tiff'
-    if len(head) >= 5 and (head.startswith(b'<?xml') or head.startswith(b'<svg')):
+    if head.removeprefix(_UTF8_BOM).lstrip().startswith(
+            (b'<?', b'<!--', b'<!DOCTYPE svg', b'<svg')):
         return 'svg'
     if head[:1] == b'P' and head[1:2] in b'123456':
         return 'netpbm'
@@ -1111,18 +1116,55 @@ def _read_jp2_metadata(fhandle, *, size, dpi, head=None):
     return _ImageMetadata(width, height, -1, xdpi, ydpi)
 
 
-def _read_svg_size(fhandle, head=None):
+def _read_svg_attributes(fhandle, head):
+    """Return the attributes of the root element, reading no further than its tag."""
+    root = []
+
+    def start_element(name, attributes):
+        if not root:
+            root.append((name, attributes))
+
+    # The size is plain ASCII. Masking all other bytes lets the parser read any
+    # ASCII compatible encoding, also those that expat does not know.
+    parser = expat.ParserCreate('us-ascii')
+    parser.StartElementHandler = start_element
+    fhandle.seek(len(head))
+    data = head + fhandle.read(_SVG_CHUNK_SIZE - len(head))
+    data = data.removeprefix(_UTF8_BOM).lstrip()
     try:
-        prefix = head or b''
-        if len(prefix) < 1024:
-            fhandle.seek(len(prefix))
-            prefix += fhandle.read(1024 - len(prefix))
-        data = prefix.decode('utf-8')
-        width = re.search(r'''[^-]width=(["'])(.*?)\1''', data).group(2)
-        height = re.search(r'''[^-]height=(["'])(.*?)\1''', data).group(2)
-    except Exception:
+        parser.Parse(data.translate(_NON_ASCII_TO_UNDERSCORE))
+        while not root:
+            data = fhandle.read(_SVG_CHUNK_SIZE)
+            parser.Parse(data.translate(_NON_ASCII_TO_UNDERSCORE), not data)
+    except expat.ExpatError:
+        # Errors after the root tag do not matter.
+        pass
+    if not root or root[0][0].rpartition(':')[2] != 'svg':
         raise ValueError("Invalid SVG file")
-    return _convertToPx(width), _convertToPx(height)
+    return root[0][1]
+
+
+def _read_svg_size(fhandle, head=None):
+    attributes = _read_svg_attributes(fhandle, head or b'')
+    width, height = (
+        None if value is None or value.endswith('%') else _convertToPx(value)
+        for value in (attributes.get('width'), attributes.get('height'))
+    )
+    if width is None or height is None:
+        # Without an absolute size the image has the proportions of its viewBox.
+        view_box = attributes.get('viewBox', '').replace(',', ' ').split()
+        if len(view_box) != 4:
+            raise ValueError("Invalid SVG file: missing dimensions")
+        box_width, box_height = float(view_box[2]), float(view_box[3])
+        if not (box_width > 0 and box_height > 0):
+            raise ValueError("Invalid SVG file: missing dimensions")
+        if width is not None:
+            height = width * box_height / box_width
+        elif height is not None:
+            width = height * box_width / box_height
+        else:
+            width, height = box_width, box_height
+    return width, height
 
 
 def _read_netpbm_size(fhandle, head=None):

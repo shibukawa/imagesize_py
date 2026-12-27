@@ -132,6 +132,55 @@ class GetTest(unittest.TestCase):
         self.assertEqual(width, -1)
         self.assertEqual(height, -1)
 
+    def test_load_svg_size_of_root_only(self):
+        from io import BytesIO
+
+        # The size of a child element is not the size of the image
+        child = b'<rect width="10" height="5"/></svg>'
+        for root, expected in (
+            (b'<svg viewBox="0 0 90 60">', (90, 60)),
+            (b'<svg viewBox="-5,-5,90,60">', (90, 60)),
+            (b'<svg width="100%" height="100%" viewBox="0 0 90 60">', (90, 60)),
+            (b'<svg width="45" viewBox="0 0 90 60">', (45, 30)),
+            (b'<svg width="100%" height="1in" viewBox="0 0 90 60">', (144, 96)),
+            (b'<svg>', (-1, -1)),
+            (b'<svg width="100%" height="100%">', (-1, -1)),
+            (b'<svg viewBox="0 0 0 0">', (-1, -1)),
+            (b'<svg width="9ex" height="6ex" viewBox="0 0 90 60">', (-1, -1)),
+        ):
+            with self.subTest(root=root):
+                self.assertEqual(imagesize.get(BytesIO(root + child)), expected)
+
+    def test_load_svg_before_root(self):
+        from io import BytesIO
+
+        root = b'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"></svg>'
+        for prolog in (
+            b'\xef\xbb\xbf',
+            b'\n',
+            b'<!-- width="10" height="5" -->\n',
+            b'<?plantuml 1.2026.2?>',
+            b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd">\n',
+            b'<?xml version="1.0" encoding="gb2312"?>\n<!-- \xcd\xbc -->',
+            b'<?xml version="1.0"?>\n<!--' + b' ' * 5000 + b'-->',
+        ):
+            with self.subTest(prolog=prolog[:40]):
+                self.assertEqual(imagesize.get(BytesIO(prolog + root)), (90, 60))
+
+    def test_load_svg_long_root_tag(self):
+        from io import BytesIO
+
+        # Two-byte characters, so that one of them is cut at the end of a read
+        for padding in ("\u00e9" * 2000, "x" + "\u00e9" * 2000):
+            svg = '<svg data-\u540d="%s" width="90" height="60"></svg>' % padding
+            self.assertEqual(imagesize.get(BytesIO(svg.encode("utf-8"))), (90, 60))
+
+    def test_load_xml_other_than_svg(self):
+        from io import BytesIO
+
+        xml = b'<?xml version="1.0"?><page width="90" height="60"></page>'
+        self.assertEqual(imagesize.get(BytesIO(xml)), (-1, -1))
+
     def test_load_png_filelike(self):
         """ test_load_png_filelike
         """
