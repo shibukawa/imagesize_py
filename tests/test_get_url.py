@@ -14,7 +14,7 @@ except ImportError:
 import tempfile
 
 import imagesize
-from test.test_performance import (
+from .test_performance import (
     _box, _heif_with_property_order, _jpeg_segment, _jpeg_with_order,
 )
 
