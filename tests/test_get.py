@@ -132,6 +132,131 @@ class GetTest(unittest.TestCase):
         self.assertEqual(width, -1)
         self.assertEqual(height, -1)
 
+    def test_load_svg_size_of_root_only(self):
+        from io import BytesIO
+
+        # The size of a child element is not the size of the image
+        child = b'<rect width="10" height="5"/></svg>'
+        for root, expected in (
+            (b'<svg viewBox="0 0 90 60">', (90, 60)),
+            (b'<svg viewBox="-5,-5,90,60">', (90, 60)),
+            (b'<svg width="100%" height="100%" viewBox="0 0 90 60">', (90, 60)),
+            (b'<svg width="45" viewBox="0 0 90 60">', (45, 30)),
+            (b'<svg width="100%" height="1in" viewBox="0 0 90 60">', (144, 96)),
+            (b'<svg>', (-1, -1)),
+            (b'<svg width="100%" height="100%">', (-1, -1)),
+            (b'<svg viewBox="0 0 0 0">', (-1, -1)),
+            (b'<svg width="9ex" height="6ex" viewBox="0 0 90 60">', (-1, -1)),
+        ):
+            with self.subTest(root=root):
+                self.assertEqual(imagesize.get(BytesIO(root + child)), expected)
+
+    def test_load_svg_before_root(self):
+        from io import BytesIO
+
+        root = b'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"></svg>'
+        for prolog in (
+            b'\xef\xbb\xbf',
+            b'\n',
+            b'<!-- width="10" height="5" -->\n',
+            b'<?plantuml 1.2026.2?>',
+            b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd">\n',
+            b'<?xml version="1.0" encoding="gb2312"?>\n<!-- \xcd\xbc -->',
+            b'<?xml version="1.0"?>\n<!--' + b' ' * 5000 + b'-->',
+        ):
+            with self.subTest(prolog=prolog[:40]):
+                self.assertEqual(imagesize.get(BytesIO(prolog + root)), (90, 60))
+
+    def test_load_svg_long_root_tag(self):
+        from io import BytesIO
+
+        # Two-byte characters, so that one of them is cut at the end of a read
+        for padding in ("\u00e9" * 2000, "x" + "\u00e9" * 2000):
+            svg = '<svg data-\u540d="%s" width="90" height="60"></svg>' % padding
+            self.assertEqual(imagesize.get(BytesIO(svg.encode("utf-8"))), (90, 60))
+
+    def test_load_svg_reads_limited_header(self):
+        from io import BytesIO
+
+        class CountingBytesIO(BytesIO):
+            count = 0
+
+            def read(self, size=-1):
+                data = super().read(size)
+                self.count += len(data)
+                return data
+
+        filler = b'x' * 100000
+        for svg, expected in (
+            # draw.io writes the diagram into an attribute that follows the size
+            (b'<svg width="90" height="60" content="' + filler + b'"></svg>', (90, 60)),
+            # The size may follow after the limit, so the viewBox is not used
+            (b'<svg viewBox="0 0 90 60" content="' + filler + b'" width="9"></svg>', (-1, -1)),
+            (b'<svg width="90" content="' + filler + b'" height="60"></svg>', (-1, -1)),
+            (b'<!--' + filler + b'--><svg width="90" height="60"></svg>', (-1, -1)),
+        ):
+            with self.subTest(svg=svg[:40]):
+                fhandle = CountingBytesIO(svg)
+                self.assertEqual(imagesize.get(fhandle), expected)
+                self.assertLessEqual(fhandle.count, 8192)
+
+    def test_load_svg_doctype(self):
+        from io import BytesIO
+
+        root = b'<svg width="90" height="60"></svg>'
+        fake = b"]><svg width='1' height='2'/>"
+        for doctype in (
+            b'<!DOCTYPE  svg>',
+            b'<!DOCTYPE\nsvg>',
+            b'<!DOCTYPE svg SYSTEM "a>[b">',
+            b'<!DOCTYPE svg [<!ENTITY a "' + fake + b'">]>',
+            b'<!DOCTYPE svg [<!-- don\'t ' + fake + b' -->]>',
+            b'<!DOCTYPE svg [<?a ' + fake + b' ?>] >',
+        ):
+            with self.subTest(doctype=doctype):
+                self.assertEqual(imagesize.get(BytesIO(doctype + root)), (90, 60))
+
+    def test_load_svg_prefixed_root(self):
+        from io import BytesIO
+
+        svg = b'<s:svg xmlns:s="http://www.w3.org/2000/svg" width="90" height="60"/>'
+        self.assertEqual(imagesize.get(BytesIO(svg)), (90, 60))
+
+    def test_load_svg_non_ascii_names(self):
+        from io import BytesIO
+
+        # The UTF-8 form of these letters contains the bytes 0xa0 and 0x85
+        for letter in ("\u00e0", "\u00c5"):
+            for svg in (
+                '<svg data-%s="1" width="90" height="60"/>',
+                '<?xml version="1.0"?><%s:svg width="90" height="60"/>',
+            ):
+                with self.subTest(letter=letter, svg=svg):
+                    data = (svg % letter).encode("utf-8")
+                    self.assertEqual(imagesize.get(BytesIO(data)), (90, 60))
+
+    def test_load_svg_invalid_size(self):
+        from io import BytesIO
+
+        for attributes in (
+            b'width="' + b'9' * 400 + b'" height="60"',
+            b'width="-90" height="60"',
+            b'width="9" viewBox="0 0 1e-320 9"',
+            b'viewBox="0 0 inf inf"',
+            b'viewBox="0 0 nan 60"',
+            b'viewBox="0 0 -90 60"',
+            b'viewBox="0 0 9_0 60"',
+        ):
+            with self.subTest(attributes=attributes[:40]):
+                svg = b'<svg ' + attributes + b'></svg>'
+                self.assertEqual(imagesize.get(BytesIO(svg)), (-1, -1))
+
+    def test_load_xml_other_than_svg(self):
+        from io import BytesIO
+
+        xml = b'<?xml version="1.0"?><page width="90" height="60"></page>'
+        self.assertEqual(imagesize.get(BytesIO(xml)), (-1, -1))
+
     def test_load_png_filelike(self):
         """ test_load_png_filelike
         """
