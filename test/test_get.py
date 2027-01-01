@@ -222,6 +222,19 @@ class GetTest(unittest.TestCase):
         svg = b'<s:svg xmlns:s="http://www.w3.org/2000/svg" width="90" height="60"/>'
         self.assertEqual(imagesize.get(BytesIO(svg)), (90, 60))
 
+    def test_load_svg_non_ascii_names(self):
+        from io import BytesIO
+
+        # The UTF-8 form of these letters contains the bytes 0xa0 and 0x85
+        for letter in ("\u00e0", "\u00c5"):
+            for svg in (
+                '<svg data-%s="1" width="90" height="60"/>',
+                '<?xml version="1.0"?><%s:svg width="90" height="60"/>',
+            ):
+                with self.subTest(letter=letter, svg=svg):
+                    data = (svg % letter).encode("utf-8")
+                    self.assertEqual(imagesize.get(BytesIO(data)), (90, 60))
+
     def test_load_svg_invalid_size(self):
         from io import BytesIO
 

@@ -52,11 +52,12 @@ _UTF8_BOM = b'\xef\xbb\xbf'
 _SVG_HEADER_SIZE = 8 * 1024
 _SVG_START_RE = re.compile(
     rb'''\s*<(?:\?|!--|(?:!DOCTYPE\s+)?(?:[^\s<>/:="']+:)?svg(?:[\s/>\[]|\Z))''')
+# In data decoded as Latin-1, \s would also match bytes inside UTF-8 characters.
 _SVG_SPACE_RE = re.compile(r'[ \t\r\n]*')
 _SVG_DOCTYPE_RE = re.compile(r'''["'>\[\]]|<!--|<\?''')
 _SVG_DOCTYPE_CLOSERS = {'"': '"', "'": "'", '<!--': '-->', '<?': '?>'}
-_SVG_ROOT_RE = re.compile(r'<(?:[^\s<>/:="\']+:)?svg(?=[\s/>])')
-_SVG_ATTRIBUTE_RE = re.compile(r'''[ \t\r\n]+([^\s<>/="\']+)[ \t\r\n]*=[ \t\r\n]*("[^"]*"|'[^']*')''')
+_SVG_ROOT_RE = re.compile(r'<(?:[^ \t\r\n<>/:="\']+:)?svg(?=[ \t\r\n/>])')
+_SVG_ATTRIBUTE_RE = re.compile(r'''[ \t\r\n]+([^ \t\r\n<>/="\']+)[ \t\r\n]*=[ \t\r\n]*("[^"]*"|'[^']*')''')
 
 _JPEG_NO_SOF_MARKERS = {0xc4, 0xc8, 0xcc}
 _HTTP_INITIAL_RANGE_SIZE = 8 * 1024
