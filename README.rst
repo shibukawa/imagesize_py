@@ -75,6 +75,8 @@ API
 * ``imagesize.get(filepath: FileInput, *, exif_rotation: bool = True) -> tuple[int, int]``
 
   Returns image size as ``(width, height)``. By default, orientation metadata is applied for rotated JPEG/TIFF/AVIF/HEIF images; pass ``exif_rotation=False`` to get the stored size as-is.
+  For an SVG without an absolute ``width`` or ``height`` the size comes from its ``viewBox``.
+  Only the first 8 KB of an SVG are read.
   On parsing errors it returns ``(-1, -1)``.
 
 * ``imagesize.getDPI(filepath: FileInput) -> tuple[int, int]``

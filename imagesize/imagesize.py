@@ -8,8 +8,6 @@ from typing import BinaryIO, NamedTuple, Protocol, Tuple, Union, runtime_checkab
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from xml.etree import ElementTree
-
 _UNIT_KM = -3
 _UNIT_100M = -2
 _UNIT_10M = -1
@@ -49,6 +47,17 @@ _HEIF_IROT_TO_EXIF = {
     2: 3,
     3: 6,
 }
+
+_UTF8_BOM = b'\xef\xbb\xbf'
+_SVG_HEADER_SIZE = 8 * 1024
+_SVG_START_RE = re.compile(
+    rb'''\s*<(?:\?|!--|(?:!DOCTYPE\s+)?(?:[^\s<>/:="']+:)?svg(?:[\s/>\[]|\Z))''')
+# In data decoded as Latin-1, \s would also match bytes inside UTF-8 characters.
+_SVG_SPACE_RE = re.compile(r'[ \t\r\n]*')
+_SVG_DOCTYPE_RE = re.compile(r'''["'>\[\]]|<!--|<\?''')
+_SVG_DOCTYPE_CLOSERS = {'"': '"', "'": "'", '<!--': '-->', '<?': '?>'}
+_SVG_ROOT_RE = re.compile(r'<(?:[^ \t\r\n<>/:="\']+:)?svg(?=[ \t\r\n/>])')
+_SVG_ATTRIBUTE_RE = re.compile(r'''[ \t\r\n]+([^ \t\r\n<>/="\']+)[ \t\r\n]*=[ \t\r\n]*("[^"]*"|'[^']*')''')
 
 _JPEG_NO_SOF_MARKERS = {0xc4, 0xc8, 0xcc}
 _HTTP_INITIAL_RANGE_SIZE = 8 * 1024
@@ -747,7 +756,7 @@ def _detect_image_format(head):
         return 'iso'
     if len(head) >= 8 and head[:4] in (b'MM\x00*', b'II*\x00', b'II+\x00'):
         return 'tiff'
-    if len(head) >= 5 and (head.startswith(b'<?xml') or head.startswith(b'<svg')):
+    if _SVG_START_RE.match(head.removeprefix(_UTF8_BOM)):
         return 'svg'
     if head[:1] == b'P' and head[1:2] in b'123456':
         return 'netpbm'
@@ -1111,18 +1120,91 @@ def _read_jp2_metadata(fhandle, *, size, dpi, head=None):
     return _ImageMetadata(width, height, -1, xdpi, ydpi)
 
 
-def _read_svg_size(fhandle, head=None):
-    try:
-        prefix = head or b''
-        if len(prefix) < 1024:
-            fhandle.seek(len(prefix))
-            prefix += fhandle.read(1024 - len(prefix))
-        data = prefix.decode('utf-8')
-        width = re.search(r'''[^-]width=(["'])(.*?)\1''', data).group(2)
-        height = re.search(r'''[^-]height=(["'])(.*?)\1''', data).group(2)
-    except Exception:
+def _find_svg_end(data, text, cursor):
+    end = data.find(text, cursor)
+    if end == -1:
         raise ValueError("Invalid SVG file")
-    return _convertToPx(width), _convertToPx(height)
+    return end + len(text)
+
+
+def _skip_svg_doctype(data, cursor):
+    in_subset = False
+    while True:
+        matched = _SVG_DOCTYPE_RE.search(data, cursor)
+        if not matched:
+            raise ValueError("Invalid SVG file")
+        token = matched.group()
+        cursor = matched.end()
+        if token in _SVG_DOCTYPE_CLOSERS:
+            # Brackets in quoted values, comments and instructions do not count.
+            cursor = _find_svg_end(data, _SVG_DOCTYPE_CLOSERS[token], cursor)
+        elif token == '[':
+            in_subset = True
+        elif token == ']':
+            in_subset = False
+        elif not in_subset:
+            return cursor
+
+
+def _read_svg_attributes(fhandle, head):
+    """Return the attributes of the root tag found in the first 8 KB."""
+    head = head[:_SVG_HEADER_SIZE]
+    fhandle.seek(len(head))
+    data = (head + fhandle.read(_SVG_HEADER_SIZE - len(head))).removeprefix(_UTF8_BOM)
+    data = data.decode('latin-1')
+    cursor = 0
+    while True:
+        cursor = _SVG_SPACE_RE.match(data, cursor).end()
+        if data.startswith('<?', cursor):
+            cursor = _find_svg_end(data, '?>', cursor + 2)
+        elif data.startswith('<!--', cursor):
+            cursor = _find_svg_end(data, '-->', cursor + 4)
+        elif data.startswith('<!DOCTYPE', cursor):
+            cursor = _skip_svg_doctype(data, cursor + 9)
+        else:
+            break
+    root = _SVG_ROOT_RE.match(data, cursor)
+    if not root:
+        raise ValueError("Invalid SVG file")
+    cursor = root.end()
+    attributes = {}
+    while True:
+        matched = _SVG_ATTRIBUTE_RE.match(data, cursor)
+        if not matched:
+            break
+        attributes.setdefault(matched.group(1), matched.group(2)[1:-1].strip())
+        cursor = matched.end()
+    cursor = _SVG_SPACE_RE.match(data, cursor).end()
+    if not data.startswith(('>', '/>'), cursor) and not (
+            'width' in attributes and 'height' in attributes):
+        # The tag is cut off or broken, so a size may still follow.
+        raise ValueError("Invalid SVG file")
+    return attributes
+
+
+def _read_svg_size(fhandle, head=None):
+    attributes = _read_svg_attributes(fhandle, head or b'')
+    width, height = (
+        None if value is None or value.endswith('%') else _convertToPx(value)
+        for value in (attributes.get('width'), attributes.get('height'))
+    )
+    if width is None or height is None:
+        # Without an absolute size the image has the proportions of its viewBox.
+        view_box = attributes.get('viewBox', '').replace(',', ' ').split()
+        if len(view_box) != 4 or '_' in ''.join(view_box):  # float() accepts 1_0
+            raise ValueError("Invalid SVG file: missing dimensions")
+        box_width, box_height = float(view_box[2]), float(view_box[3])
+        if not (0 < box_width < float('inf') and 0 < box_height < float('inf')):
+            raise ValueError("Invalid SVG file: missing dimensions")
+        if width is not None:
+            height = width * box_height / box_width
+        elif height is not None:
+            width = height * box_width / box_height
+        else:
+            width, height = box_width, box_height
+    if not (0 <= width < float('inf') and 0 <= height < float('inf')):
+        raise ValueError("Invalid SVG file: invalid dimensions")
+    return width, height
 
 
 def _read_netpbm_size(fhandle, head=None):
