@@ -169,3 +169,5 @@ Thank you for feedback:
 * JohnAdib (https://github.com/JohnAdib)
 * jayhemnani9910 (https://github.com/jayhemnani9910)
 * pabszero (https://github.com/pabszero)
+* Claniel (https://github.com/Claniel)
+* mtelka (https://github.com/mtelka)
