@@ -1304,11 +1304,19 @@ def _read_image_metadata(fhandle, *, size=True, dpi=True, colors=True,
             color_count = 2 ** ((head[10] & 0x07) + 1)
         return _ImageMetadata(width, height, -1, -1, -1, color_count, 3 if channels else -1)
     if image_format == 'bmp':
-        width, height = struct.unpack('<ll', head[18:26]) if size else (-1, -1)
-        height = abs(height) if size else -1
+        # A 12-byte BITMAPCOREHEADER stores width, height and bit depth as
+        # 16-bit values; later DIB headers use 32-bit width/height instead.
+        dib_header_size = struct.unpack('<I', head[14:18])[0] if len(head) >= 18 else 0
+        if dib_header_size == 12:
+            width, height = struct.unpack('<HH', head[18:22]) if size else (-1, -1)
+            depth_offset = 24
+        else:
+            width, height = struct.unpack('<ll', head[18:26]) if size else (-1, -1)
+            height = abs(height) if size else -1
+            depth_offset = 28
         channel_count = -1
-        if channels and len(head) >= 30:
-            depth = struct.unpack('<H', head[28:30])[0]
+        if channels and len(head) >= depth_offset + 2:
+            depth = struct.unpack('<H', head[depth_offset:depth_offset + 2])[0]
             channel_count = 1 if depth <= 8 else 3 if depth == 24 else 4 if depth == 32 else -1
         return _ImageMetadata(width, height, channels=channel_count)
     if image_format == 'svg':
