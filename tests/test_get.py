@@ -66,6 +66,21 @@ class GetTest(unittest.TestCase):
         self.assertEqual(width, 100)
         self.assertEqual(height, 300)
 
+    def test_load_bmp_core_header(self):
+        from io import BytesIO
+        import struct
+
+        # BITMAPCOREHEADER (12-byte DIB header) stores the dimensions and
+        # bit depth as 16-bit values, unlike later DIB headers.
+        dib = struct.pack("<IHHHH", 12, 100, 300, 1, 24)
+        offset = 14 + len(dib)
+        data = struct.pack("<2sIHHI", b"BM", offset, 0, 0, offset) + dib
+
+        self.assertEqual(imagesize.get(BytesIO(data)), (100, 300))
+        info = imagesize.get_info(BytesIO(data))
+        self.assertEqual((info.width, info.height), (100, 300))
+        self.assertEqual(info.channels, 3)
+
     def test_bigendian_tiff(self):
         width, height = imagesize.get(os.path.join(imagedir, "test.tiff"))
         self.assertEqual(width, 802)
